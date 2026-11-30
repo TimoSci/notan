@@ -151,6 +151,30 @@ The owner asked for gradients in tile mode too.
 - With Prefix levels a tile's gradient is frozen with its outline.
 - A gradient adds 11 bytes to a tile's estimate, as for a shape.
 
+### Curved tiles (added 2026-11-25)
+
+The owner asked for a Convert button that turns a tile picture into a curved one, in two
+modes (corners fixed and only edges move; or edges and corners both move), with a slider
+for resistance to movement, and chose a curved-edge tiling over the app's overlapping
+curve shapes. The rest is the designer's call.
+
+- A tile may carry two control points per edge; the edge is then a cubic Bézier curve,
+  stored once for the two tiles beside it. Border edges stay straight.
+- Convert works on the level shown. Corners at the same place are joined, and a corner
+  lying part-way along a neighbour's edge (a cut end, with Prefix levels) becomes a
+  corner of the neighbour too, so every inner edge has exactly two tiles.
+- Control points, and in the second mode corners, are moved by gradient descent through
+  the same soft rasteriser, each curve drawn as a few straight pieces. Resistance is a
+  penalty on squared distance from the start, on a slider from none to nearly rigid.
+- Only outlines are fitted. Fitting fills too was tried and was worse: colours drifted
+  to make up for thin tiles drawing faint, and edges followed. Flat tiles take the mean
+  colour inside their new outline at the end.
+- The state is measured as drawn every ten steps and the best is kept, starting from the
+  tiling itself, so a conversion never raises the error.
+- The result is a third kind, Curved tiles, with a result per cut order and level mode:
+  level 0 the tiles as they were, level 1 the curved ones. Selection, the byte estimate
+  (4 bytes per control point of a bent edge) and SVG export work; refining does not.
+
 ## Left to the builder
 
 - Number of cut candidates per tile, the shrink penalty's weight, how far tiles are

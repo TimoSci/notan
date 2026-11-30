@@ -20,6 +20,8 @@ public struct ContentView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
+            kindTabs
+            Divider()
             controls
             Divider()
             HStack(spacing: 0) {
@@ -57,18 +59,40 @@ public struct ContentView: View {
 
     // MARK: Top
 
+    /// What the picture is built from, as tabs across the top: each has its own result
+    /// and, below, only the controls that apply to it.
+    private var kindTabs: some View {
+        Picker("Kind", selection: $model.settings.kind) {
+            Text("Curves").tag(ShapeKind.curves)
+            Text("Tiles").tag(ShapeKind.tiles)
+            Text("Curved tiles").tag(ShapeKind.curved)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.large)
+        .fixedSize()
+        .help(
+            "Curves: curved shapes laid over one another, fitted with Start. Tiles: straight-edged tiles that share edges and never overlap, fitted with Start. Curved tiles: tiles whose edges have been bent to follow the photo, made from Tiles with Convert. Each tab keeps its own result."
+        )
+        .disabled(model.isRefining)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+    }
+
     private var controls: some View {
         VStack(spacing: 8) {
             HStack(spacing: 16) {
                 Button("Open…") { importing = true }
-                Picker(model.isTiling ? "Tiles" : "Shapes", selection: $model.settings.totalShapes) {
-                    ForEach(FitModel.shapeChoices, id: \.self) { Text("\($0)").tag($0) }
+                if !model.isCurved {
+                    Picker(model.isTiling ? "Tiles" : "Shapes", selection: $model.settings.totalShapes) {
+                        ForEach(FitModel.shapeChoices, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .fixedSize()
+                    Picker("Size", selection: $model.settings.workingSize) {
+                        ForEach(FitModel.sizeChoices, id: \.self) { Text("\($0) px").tag($0) }
+                    }
+                    .fixedSize()
                 }
-                .fixedSize()
-                Picker("Size", selection: $model.settings.workingSize) {
-                    ForEach(FitModel.sizeChoices, id: \.self) { Text("\($0) px").tag($0) }
-                }
-                .fixedSize()
                 Picker("Min width", selection: $model.settings.minWidth) {
                     ForEach(FitModel.minWidthChoices, id: \.self) { width in
                         Text(width == 0 ? "Off" : "\(Int(width)) px").tag(width)
@@ -80,54 +104,14 @@ public struct ContentView: View {
                         ? "Keeps tiles from being cut into slivers: no cut may leave a piece thinner than this."
                         : "Keeps shapes from thinning into slivers and spikes. The value is the narrowest allowed at the last level; earlier shapes must be wider."
                 )
-                Toggle("Limit folds", isOn: $model.settings.limitsFolds)
-                    .toggleStyle(.checkbox)
-                    .disabled(model.isTiling)
-                    .help(
-                        "Keeps shapes from crossing over themselves, as set by Folds and Strength. Off, shapes may fold as they like: the fit is a little closer and takes about a third less time, and most shapes end up crossing themselves."
-                    )
-                LabeledContent("Folds") {
-                    HStack(spacing: 4) {
-                        Slider(
-                            value: $model.settings.foldTolerance,
-                            in: 0...FitSettings.maxFoldTolerance, step: 0.05
+                if !model.isTiling { foldControls }
+                if !model.isCurved {
+                    Toggle("Gradients", isOn: $model.settings.gradients)
+                        .toggleStyle(.checkbox)
+                        .help(
+                            "Fills each shape or tile with a linear gradient between two colours instead of one flat colour. Smooth areas such as sky come closer to the photo; each one costs 11 more bytes."
                         )
-                        .frame(width: 80)
-                        Text(FitModel.foldLabel(model.settings.foldTolerance))
-                            .monospacedDigit()
-                            .frame(width: 36, alignment: .leading)
-                    }
                 }
-                .disabled(model.isTiling || !model.settings.limitsFolds)
-                .help(
-                    "How far a shape may fold over itself. At None, no outline crosses itself. At Any, nothing is checked. In between, a shape may fold that far: 100% would be a bow-tie. Thin tails that cross themselves fold very little, so any setting above None lets them through."
-                )
-                LabeledContent("Strength") {
-                    HStack(spacing: 4) {
-                        Slider(
-                            value: Binding(
-                                get: { Double(FitModel.foldStrengthIndex(model.settings.foldStrength)) },
-                                set: {
-                                    model.settings.foldStrength =
-                                        FitModel.foldStrengthChoices[Int($0.rounded())]
-                                }),
-                            in: 0...Double(FitModel.foldStrengthChoices.count - 1), step: 1
-                        )
-                        .frame(width: 60)
-                        Text(FitModel.foldStrengthLabel(model.settings.foldStrength))
-                            .monospacedDigit()
-                            .frame(width: 40, alignment: .leading)
-                    }
-                }
-                .disabled(model.isTiling || model.settings.allowsAnyFold)  // includes Limit folds off
-                .help(
-                    "How strongly shapes are held to the Folds setting. With Folds at None no outline can cross itself whatever this is, and it only sets how much shapes that curl round something are discouraged. With Folds higher, it is what keeps shapes from folding further than allowed. Higher values follow the photo less closely."
-                )
-                Toggle("Gradients", isOn: $model.settings.gradients)
-                    .toggleStyle(.checkbox)
-                    .help(
-                        "Fills each shape or tile with a linear gradient between two colours instead of one flat colour. Smooth areas such as sky come closer to the photo; each one costs 11 more bytes."
-                    )
                 LabeledContent("Steps") {
                     TextField("Steps", value: $model.settings.stepsPerStage, format: .number)
                         .labelsHidden()
@@ -135,21 +119,14 @@ public struct ContentView: View {
                         .multilineTextAlignment(.trailing)
                 }
                 .fixedSize()
-                .help("Optimisation steps per stage, \(FitModel.stepsRange.lowerBound) to \(FitModel.stepsRange.upperBound)")
+                .help(
+                    model.isCurved
+                        ? "Optimisation steps for a conversion, \(FitModel.stepsRange.lowerBound) to \(FitModel.stepsRange.upperBound)"
+                        : "Optimisation steps per stage, \(FitModel.stepsRange.lowerBound) to \(FitModel.stepsRange.upperBound)")
                 Spacer()
             }
             .disabled(model.isFitting)
             HStack(spacing: 16) {
-                Picker("Kind", selection: $model.settings.kind) {
-                    Text("Curves").tag(ShapeKind.curves)
-                    Text("Tiles").tag(ShapeKind.tiles)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .help(
-                    "Curves: curved shapes laid over one another. Tiles: straight-edged tiles that share edges and never overlap, made by cutting the picture again and again. Each keeps its own result."
-                )
-                .disabled(model.isRefining)
                 if model.isTiling {
                     Picker("Cuts", selection: $model.settings.tileOrder) {
                         Text("Strict tree").tag(TileOrder.tree)
@@ -222,6 +199,15 @@ public struct ContentView: View {
                             ? "Select the tile this one was cut from. Needs exactly one tile selected."
                             : "Select the shape this one was fitted inside. Needs exactly one shape selected.")
                 Spacer()
+                if !model.isCurved { fitButtons }
+            }
+            if model.isTiling { convertRow }
+        }
+        .padding(12)
+    }
+
+    /// Refine and Start, for the kinds that are fitted from the photo.
+    @ViewBuilder private var fitButtons: some View {
                 Button("Refine selection") { model.refine() }
                     .disabled(!model.canRefine)
                     .help(
@@ -233,9 +219,100 @@ public struct ContentView: View {
                 Button(model.isFitting ? "Restart" : "Start") { model.start() }
                     .keyboardShortcut(model.isFitting ? nil : .defaultAction)
                     .disabled(model.photoURL == nil || model.isRefining)
+    }
+
+    /// The settings that keep curved shapes from crossing over themselves.
+    @ViewBuilder private var foldControls: some View {
+                Toggle("Limit folds", isOn: $model.settings.limitsFolds)
+                    .toggleStyle(.checkbox)
+                    .help(
+                        "Keeps shapes from crossing over themselves, as set by Folds and Strength. Off, shapes may fold as they like: the fit is a little closer and takes about a third less time, and most shapes end up crossing themselves."
+                    )
+                LabeledContent("Folds") {
+                    HStack(spacing: 4) {
+                        Slider(
+                            value: $model.settings.foldTolerance,
+                            in: 0...FitSettings.maxFoldTolerance, step: 0.05
+                        )
+                        .frame(width: 80)
+                        Text(FitModel.foldLabel(model.settings.foldTolerance))
+                            .monospacedDigit()
+                            .frame(width: 36, alignment: .leading)
+                    }
+                }
+                .disabled(!model.settings.limitsFolds)
+                .help(
+                    "How far a shape may fold over itself. At None, no outline crosses itself. At Any, nothing is checked. In between, a shape may fold that far: 100% would be a bow-tie. Thin tails that cross themselves fold very little, so any setting above None lets them through."
+                )
+                LabeledContent("Strength") {
+                    HStack(spacing: 4) {
+                        Slider(
+                            value: Binding(
+                                get: { Double(FitModel.foldStrengthIndex(model.settings.foldStrength)) },
+                                set: {
+                                    model.settings.foldStrength =
+                                        FitModel.foldStrengthChoices[Int($0.rounded())]
+                                }),
+                            in: 0...Double(FitModel.foldStrengthChoices.count - 1), step: 1
+                        )
+                        .frame(width: 60)
+                        Text(FitModel.foldStrengthLabel(model.settings.foldStrength))
+                            .monospacedDigit()
+                            .frame(width: 40, alignment: .leading)
+                    }
+                }
+                .disabled(model.settings.allowsAnyFold)  // includes Limit folds off
+                .help(
+                    "How strongly shapes are held to the Folds setting. With Folds at None no outline can cross itself whatever this is, and it only sets how much shapes that curl round something are discouraged. With Folds higher, it is what keeps shapes from folding further than allowed. Higher values follow the photo less closely."
+                )
+    }
+
+    /// Converting tiles to curved tiles.
+    private var convertRow: some View {
+        HStack(spacing: 16) {
+            Picker("Bend", selection: $model.convertMode) {
+                Text("Edges only").tag(ConvertMode.edges)
+                Text("Edges and corners").tag(ConvertMode.corners)
             }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .help(
+                "What Convert may move. Edges only: every corner stays where it is and the edges between corners bend. Edges and corners: the corners move as well."
+            )
+            InfoButton(
+                about: "Bend",
+                entries: [
+                    (
+                        "Edges only",
+                        "Every corner of every tile stays exactly where it is. Each straight edge between two tiles becomes a curve, bent to follow the photo. The edges along the border of the picture stay straight."
+                    ),
+                    (
+                        "Edges and corners",
+                        "The edges bend, and the corners move too, so the tiles can shift as well as change shape. Corners on the border of the picture move along it. This usually comes closer to the photo."
+                    ),
+                ])
+            LabeledContent("Resistance") {
+                HStack(spacing: 4) {
+                    Slider(value: $model.resistance, in: 0...1, step: 0.05)
+                        .frame(width: 120)
+                    Text(FitModel.resistanceLabel(model.resistance))
+                        .monospacedDigit()
+                        .frame(width: 40, alignment: .leading)
+                }
+            }
+            .help(
+                "How strongly Convert holds edges and corners where the tiles have them. At None they go wherever fits the photo best. Higher, they move less, and the picture stays closer to the straight-edged tiles."
+            )
+            Spacer()
+            Button(model.isCurved ? "Convert again" : "Convert") { model.convert() }
+                .disabled(!model.canConvert)
+                .help(
+                    model.isCurved
+                        ? "Convert the same tiles again with Bend, Resistance and Steps as they are now. The new curved tiles replace these. To convert another level of the tiles, go to the Tiles tab."
+                        : "Make curved tiles from the tiles of the level shown: the edges between tiles bend to follow the photo. Uses Bend, Resistance and Steps. The result opens in the Curved tiles tab, where level 0 is the tiles as they were and level 1 the curved ones."
+                )
         }
-        .padding(12)
+        .disabled(model.isFitting)
     }
 
     // MARK: Middle
@@ -253,6 +330,21 @@ public struct ContentView: View {
                 Text("Drop a photo here")
                     .font(.title2)
                     .foregroundStyle(.secondary)
+            } else if model.isCurved, model.levels.isEmpty, !model.isFitting {
+                // Curved tiles are made from tiles, so an empty tab says where to go.
+                VStack(spacing: 10) {
+                    Text("No curved tiles yet")
+                        .font(.title2)
+                    Text(
+                        "Curved tiles are made from tiles. Fit the photo in the Tiles tab with these Cuts and Levels, show the level you want, and press Convert."
+                    )
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    Button("Go to Tiles") { model.settings.kind = .tiles }
+                }
+                .padding(20)
+                .frame(maxWidth: 360)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -315,7 +407,9 @@ public struct ContentView: View {
     private var stopLabel: String {
         guard !model.levels.isEmpty else { return "" }
         // While the whole picture is being fitted, count against the stages still to come.
-        if model.selected.isEmpty, !model.isRefining, case .fitting(_, let stageCount) = model.status {
+        if model.selected.isEmpty, !model.isRefining, !model.isConverting,
+            case .fitting(_, let stageCount) = model.status
+        {
             return "\(model.sliderStop) of \(stageCount)"
         }
         if model.selected.count > 1, !model.isTiling { return "" }
@@ -409,7 +503,10 @@ public struct ContentView: View {
         case .idle:
             Text(model.photoURL == nil ? " " : "Ready").foregroundStyle(.secondary)
         case .fitting(let stage, let stageCount):
-            Text("\(model.isRefining ? "Refining" : "Fitting") stage \(max(stage, 1)) of \(stageCount)")
+            Text(
+                model.isConverting
+                    ? "Converting, step \(stage) of \(stageCount)"
+                    : "\(model.isRefining ? "Refining" : "Fitting") stage \(max(stage, 1)) of \(stageCount)")
             ProgressView(value: Double(stage), total: Double(max(stageCount, 1)))
                 .frame(width: 160)
             Button("Cancel") { model.cancel() }

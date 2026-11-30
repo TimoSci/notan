@@ -20,9 +20,10 @@ final class UserGuideTests: XCTestCase {
         let text = wholeText
         for control in [
             "Open…", "Shapes", "Size", "Min width", "Limit folds", "Folds", "Strength", "Gradients",
-            "Steps", "Kind", "Curves", "Tiles", "Cuts", "Strict tree", "Worst first", "Levels",
+            "Steps", "Curves", "Tiles", "Cuts", "Strict tree", "Worst first", "Levels",
             "Re-fit", "Prefix", "Parent", "Refine selection", "Start", "Restart", "Cancel",
             "Refined areas", "Level", "Depth", "Hold: original", "Export SVG…",
+            "Curved tiles", "Bend", "Edges only", "Edges and corners", "Resistance", "Convert", "Convert again",
         ] {
             XCTAssertTrue(text.contains("**\(control)**"), "the guide does not explain \(control)")
         }

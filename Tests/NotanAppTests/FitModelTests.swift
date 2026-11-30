@@ -1643,4 +1643,189 @@ final class FitModelTests: XCTestCase {
         XCTAssertEqual(FitModel.foldStrengthLabel(0.3), "0.3")
         XCTAssertEqual(FitModel.foldStrengthLabel(100), "100")
     }
+
+    // MARK: Converting tiles to curved tiles
+
+    /// What a conversion was given.
+    final class ConvertLog: @unchecked Sendable {
+        var pictures: [NotanCore.Picture] = []
+        var settings: [ConvertSettings] = []
+    }
+
+    /// Reports the tiling, one step under way, then the same tiles with curve handles.
+    nonisolated static func instantConverter(_ log: ConvertLog = ConvertLog()) -> ConvertRunner {
+        { _, picture, settings, progress, _ in
+            log.pictures.append(picture)
+            log.settings.append(settings)
+            var curved = picture
+            curved.tiles = picture.tiles.map { tile in
+                var tile = tile
+                tile.handles = tile.corners.indices.flatMap { index -> [SIMD2<Float>] in
+                    let a = tile.corners[index]
+                    let b = tile.corners[(index + 1) % tile.corners.count]
+                    return [a + (b - a) / 3, a + (b - a) * (2 / 3)]
+                }
+                return tile
+            }
+            let levels = [Level(picture: picture, mse: 0.2), Level(picture: curved, mse: 0.1)]
+            progress(
+                FitProgress(
+                    stage: 0, stageCount: 1, step: 0, stepCount: settings.steps, picture: picture,
+                    finishedLevel: levels[0]))
+            progress(
+                FitProgress(
+                    stage: 1, stageCount: 1, step: 10, stepCount: settings.steps, picture: curved,
+                    finishedLevel: nil))
+            progress(
+                FitProgress(
+                    stage: 1, stageCount: 1, step: settings.steps, stepCount: settings.steps,
+                    picture: curved, finishedLevel: levels[1]))
+            return levels
+        }
+    }
+
+    func convertibleModel(_ log: ConvertLog = ConvertLog()) async -> FitModel {
+        let model = FitModel(
+            runFit: Self.eitherRunner(), loadPhoto: Self.fakeLoad, runRefine: Self.instantRefiner(),
+            runConvert: Self.instantConverter(log))
+        model.open(photoURL)
+        model.settings.kind = .tiles
+        model.start()
+        await waitFor("done") { model.status == .done }
+        return model
+    }
+
+    func testConvertMakesCurvedTilesOfTheLevelShown() async {
+        let log = ConvertLog()
+        let model = await convertibleModel(log)
+        model.userMovedSlider(to: 2)
+        model.convertMode = .corners
+        model.resistance = 0.7
+        model.settings.stepsPerStage = 40
+        model.settings.minWidth = 2
+        XCTAssertTrue(model.canConvert)
+        model.convert()
+        XCTAssertTrue(model.isConverting)
+        await waitFor("converted") { model.status == .done }
+        XCTAssertFalse(model.isConverting)
+
+        // The view is on the curved tiles: the tiling as it was, then the curved ones.
+        XCTAssertEqual(model.variant, Variant(kind: .curved, order: .worst, mode: .refit))
+        XCTAssertTrue(model.isTiling)
+        XCTAssertEqual(model.levels.count, 2)
+        XCTAssertEqual(model.sliderStop, 1)
+        XCTAssertEqual(model.shownPicture?.tiles.count, 3)
+        XCTAssertNotNil(model.shownPicture?.tiles.first?.handles)
+        model.userMovedSlider(to: 0)
+        XCTAssertNil(model.shownPicture?.tiles.first?.handles)
+
+        XCTAssertEqual(log.pictures.map(\.tiles.count), [3])
+        XCTAssertEqual(log.settings.first?.mode, .corners)
+        XCTAssertEqual(log.settings.first?.resistance, 0.7)
+        XCTAssertEqual(log.settings.first?.steps, 40)
+        XCTAssertEqual(log.settings.first?.minWidth, 2)
+
+        // The tiles it was made from are untouched.
+        model.settings.kind = .tiles
+        XCTAssertEqual(model.levels.count, 4)
+        XCTAssertNil(model.shownPicture?.tiles.first?.handles)
+    }
+
+    func testCurvedTilesAreConvertedFromTilesAndNothingElse() async {
+        let model = makeModel(Self.eitherRunner())
+        XCTAssertFalse(model.canConvert)
+        model.open(photoURL)
+        // Curves cannot be converted, nor tiles that have not been fitted.
+        model.start()
+        await waitFor("curves done") { model.status == .done }
+        XCTAssertFalse(model.canConvert)
+        model.settings.kind = .tiles
+        XCTAssertFalse(model.canConvert)
+
+        let fitted = await convertibleModel()
+        fitted.convert()
+        await waitFor("converted") { fitted.status == .done }
+        // Curved tiles are not fitted by Start or refined.
+        XCTAssertTrue(fitted.isCurved)
+        fitted.start()
+        XCTAssertEqual(fitted.status, .done)
+        XCTAssertEqual(fitted.levels.count, 2)
+        fitted.select(at: SIMD2(6, 2))
+        XCTAssertEqual(fitted.selected.count, 1)
+        XCTAssertFalse(fitted.canRefine)
+    }
+
+    func testCurvedTilesCanBeConvertedAgainFromTheTilesTheyWereMadeFrom() async {
+        let log = ConvertLog()
+        let model = await convertibleModel(log)
+        model.userMovedSlider(to: 2)
+        model.convert()
+        await waitFor("converted") { model.status == .done }
+        XCTAssertTrue(model.isCurved)
+        XCTAssertTrue(model.canConvert)
+        let straight = model.levels[0].picture
+
+        // Whichever of the two levels is on screen, the straight tiles are converted.
+        model.resistance = 0.9
+        model.convert()
+        await waitFor("converted again") { model.status == .done }
+        XCTAssertTrue(model.isCurved)
+        XCTAssertEqual(model.levels.count, 2)
+        XCTAssertEqual(log.pictures.count, 2)
+        XCTAssertEqual(log.pictures[1], straight)
+        XCTAssertNil(log.pictures[1].tiles.first?.handles)
+        XCTAssertEqual(log.settings.last?.resistance, 0.9)
+
+        // With no curved tiles for these cuts there is nothing to convert again.
+        model.settings.tileOrder = .tree
+        XCTAssertFalse(model.canConvert)
+    }
+
+    func testEachKindOfTilingKeepsItsOwnCurvedTiles() async {
+        let model = await convertibleModel()
+        model.convert()
+        await waitFor("converted") { model.status == .done }
+        model.settings.tileOrder = .tree
+        XCTAssertTrue(model.levels.isEmpty)
+        model.settings.tileOrder = .worst
+        XCTAssertEqual(model.levels.count, 2)
+        // Opening a photo drops them with everything else.
+        model.open(photoURL)
+        XCTAssertTrue(model.results.isEmpty)
+    }
+
+    func testConvertingReportsItsStepsAndCanBeCancelled() async {
+        let model = FitModel(
+            runFit: Self.eitherRunner(), loadPhoto: Self.fakeLoad, runRefine: Self.instantRefiner(),
+            runConvert: { _, picture, settings, progress, isCancelled in
+                let level = Level(picture: picture, mse: 0.2)
+                progress(
+                    FitProgress(
+                        stage: 0, stageCount: 1, step: 0, stepCount: settings.steps, picture: picture,
+                        finishedLevel: level))
+                progress(
+                    FitProgress(
+                        stage: 1, stageCount: 1, step: 20, stepCount: settings.steps, picture: picture,
+                        finishedLevel: nil))
+                while !isCancelled() { Thread.sleep(forTimeInterval: 0.002) }
+                return [level]
+            })
+        model.open(photoURL)
+        model.settings.kind = .tiles
+        model.settings.stepsPerStage = 50
+        model.start()
+        await waitFor("done") { model.status == .done }
+        model.convert()
+        await waitFor("step 20") { model.status == .fitting(stage: 20, stageCount: 50) }
+        model.cancel()
+        await waitFor("cancelled") { model.status == .cancelled }
+        XCTAssertFalse(model.isConverting)
+        XCTAssertEqual(model.levels.count, 1)
+    }
+
+    func testResistanceLabel() {
+        XCTAssertEqual(FitModel.resistanceLabel(0), "None")
+        XCTAssertEqual(FitModel.resistanceLabel(0.3), "30%")
+        XCTAssertEqual(FitModel.resistanceLabel(1), "100%")
+    }
 }

@@ -260,12 +260,18 @@ public struct Picture: Equatable, Sendable {
     }
 
     /// A tile costs its 3 colour bytes; each corner, stored once however many tiles share
-    /// it, costs 2 coordinates of 2 bytes. A gradient adds 11 bytes, as for a shape.
+    /// it, costs 2 coordinates of 2 bytes. A gradient adds 11 bytes, as for a shape. A bent
+    /// edge, stored once for the two tiles it lies between, adds its two control points.
     private var tileBytes: Int {
         guard !tiles.isEmpty else { return 0 }
         var corners = Set<SIMD2<Float>>()
-        for tile in tiles { corners.formUnion(tile.corners) }
-        return tiles.count * 3 + corners.count * 4 + tiles.filter { $0.gradient != nil }.count * 11
+        var handles = Set<SIMD2<Float>>()
+        for tile in tiles {
+            corners.formUnion(tile.corners)
+            handles.formUnion(tile.bentHandles)
+        }
+        return tiles.count * 3 + (corners.count + handles.count) * 4
+            + tiles.filter { $0.gradient != nil }.count * 11
     }
 
     /// The tiles a tile address stands for in this picture: those cut from it, or itself;
@@ -447,6 +453,17 @@ public enum ShapeKind: String, Sendable, CaseIterable {
     /// Straight-edged tiles that share edges and never overlap, made by cutting the
     /// picture again and again.
     case tiles
+    /// Tiles whose shared edges are curves. Not fitted from a photo directly: made by
+    /// converting a tiling (see `CurveConverter`).
+    case curved
+}
+
+/// What moves when a tiling is converted to curved tiles.
+public enum ConvertMode: String, Sendable, CaseIterable {
+    /// Corners stay where they are; only the edges between them bend.
+    case edges
+    /// Edges bend and corners move.
+    case corners
 }
 
 public enum TileOrder: String, Sendable, CaseIterable {
@@ -558,8 +575,8 @@ public func stageSchedule(totalShapes: Int) -> [Int] {
     return schedule
 }
 
-/// One tile of a tiling: a straight-edged polygon in one flat colour. Tiles share edges
-/// with their neighbours and do not overlap.
+/// One tile of a tiling: a polygon in one flat colour, straight-edged unless it has
+/// `handles`. Tiles share edges with their neighbours and do not overlap.
 public struct Tile: Equatable, Sendable {
     /// In order round the tile, in working-image pixels.
     public var corners: [SIMD2<Float>]
@@ -569,11 +586,60 @@ public struct Tile: Equatable, Sendable {
     public var path: [Int]
     /// A linear gradient in place of the flat colour, as for a shape.
     public var gradient: Gradient?
+    /// For a tile with curved edges: the two control points of each edge, which is then a
+    /// cubic Bézier curve. The edge from corner i to the next has `handles[2 * i]` and
+    /// `handles[2 * i + 1]`. A neighbour has the same curve the other way round. Nil for
+    /// straight edges.
+    public var handles: [SIMD2<Float>]?
 
-    public init(corners: [SIMD2<Float>], color: RGB, path: [Int], gradient: Gradient? = nil) {
+    public init(
+        corners: [SIMD2<Float>], color: RGB, path: [Int], gradient: Gradient? = nil,
+        handles: [SIMD2<Float>]? = nil
+    ) {
+        precondition(handles == nil || handles!.count == corners.count * 2)
         self.corners = corners
         self.color = color
         self.path = path
         self.gradient = gradient
+        self.handles = handles
+    }
+
+    /// The tile's outline as a polygon: its corners, and for curved edges
+    /// `samplesPerEdge - 1` points along each edge between them.
+    public func flattened(samplesPerEdge: Int = 8) -> [SIMD2<Float>] {
+        guard let handles, samplesPerEdge > 1 else { return corners }
+        var polygon: [SIMD2<Float>] = []
+        for index in corners.indices {
+            let a = corners[index]
+            let b = corners[(index + 1) % corners.count]
+            let h1 = handles[index * 2]
+            let h2 = handles[index * 2 + 1]
+            for sample in 0..<samplesPerEdge {
+                let t = Float(sample) / Float(samplesPerEdge)
+                let s = 1 - t
+                polygon.append(a * (s * s * s) + h1 * (3 * s * s * t) + h2 * (3 * s * t * t) + b * (t * t * t))
+            }
+        }
+        return polygon
+    }
+
+    /// The control points of the edges that are in fact bent: those with a control point
+    /// more than a twentieth of a pixel off the straight line between the edge's two
+    /// corners. Less than that cannot be seen and need not be stored.
+    var bentHandles: [SIMD2<Float>] {
+        guard let handles else { return [] }
+        var bent: [SIMD2<Float>] = []
+        for index in corners.indices {
+            let a = corners[index]
+            let b = corners[(index + 1) % corners.count]
+            let chord = b - a
+            let length = (chord * chord).sum().squareRoot()
+            for handle in handles[(index * 2)..<(index * 2 + 2)] {
+                let offset = handle - a
+                let off = length > 0 ? abs(offset.x * chord.y - offset.y * chord.x) / length : 0
+                if off > 0.05 { bent += handles[(index * 2)..<(index * 2 + 2)]; break }
+            }
+        }
+        return bent
     }
 }

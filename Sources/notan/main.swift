@@ -1,7 +1,7 @@
 import Foundation
 import NotanCore
 
-let usage = "usage: notan <image> <outdir> [--mode refit|prefix] [--shapes N] [--size N] [--steps N] [--min-width PX] [--folds avoid|allow|0…0.5] [--fill flat|gradient]\n       [--kind curves|tiles] [--order tree|worst]\n       tuning: [--softness PX] [--floor W] [--reach PX] [--xing W] [--seeds error|paper]\n               [--fold-weight W]"
+let usage = "usage: notan <image> <outdir> [--mode refit|prefix] [--shapes N] [--size N] [--steps N] [--min-width PX] [--folds avoid|allow|0…0.5] [--fill flat|gradient]\n       [--kind curves|tiles] [--order tree|worst]\n       [--convert edges|corners] [--resistance 0…1]\n       tuning: [--softness PX] [--floor W] [--reach PX] [--xing W] [--seeds error|paper]\n               [--fold-weight W]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("notan: \(message)\n".utf8))
@@ -12,6 +12,9 @@ var positional: [String] = []
 var settings = FitSettings()
 var lossConfig = LossConfig()
 var seedRule = SeedRule.error
+/// With tiles: convert the last level to curved tiles afterwards.
+var convertMode: ConvertMode?
+var resistance: Float = ConvertSettings().resistance
 var arguments = Array(CommandLine.arguments.dropFirst())
 while !arguments.isEmpty {
     let argument = arguments.removeFirst()
@@ -59,10 +62,20 @@ while !arguments.isEmpty {
         }
         settings.gradients = value == "gradient"
     case "--kind":
-        guard let kind = ShapeKind(rawValue: value) else {
+        guard let kind = ShapeKind(rawValue: value), kind != .curved else {
             fail("--kind must be curves or tiles, not “\(value)”")
         }
         settings.kind = kind
+    case "--convert":
+        guard let mode = ConvertMode(rawValue: value) else {
+            fail("--convert must be edges or corners, not “\(value)”")
+        }
+        convertMode = mode
+    case "--resistance":
+        guard let number = Float(value), (0...1).contains(number) else {
+            fail("--resistance must be a number from 0 to 1, not “\(value)”")
+        }
+        resistance = number
     case "--order":
         guard let order = TileOrder(rawValue: value) else {
             fail("--order must be tree or worst, not “\(value)”")
@@ -91,6 +104,7 @@ while !arguments.isEmpty {
     }
 }
 guard positional.count == 2 else { fail(usage) }
+if convertMode != nil, settings.kind != .tiles { fail("--convert needs --kind tiles") }
 
 let imageURL = URL(fileURLWithPath: positional[0])
 let outputURL = URL(fileURLWithPath: positional[1], isDirectory: true)
@@ -154,3 +168,29 @@ if settings.kind == .curves {
         ratios.filter { $0 > 0.05 }.count, ratios.filter { $0 > 0.15 }.count, ratios.max() ?? 0)
 }
 print(summary)
+
+// The last level's tiles with their edges bent to follow the photo.
+if let convertMode, let tiling = levels.last {
+    let began = Date()
+    let converted = CurveConverter(
+        target: target, picture: tiling.picture,
+        settings: ConvertSettings(
+            mode: convertMode, resistance: resistance, steps: settings.stepsPerStage,
+            minWidth: settings.minWidth),
+        loss: lossConfig
+    ).run(progress: { _ in }, isCancelled: { false })
+    guard let curved = converted.last, converted.count == 2 else { fail("nothing to convert") }
+    do {
+        try svg(curved.picture, outputSize: photo.originalPixelSize)
+            .write(to: outputURL.appendingPathComponent("curved.svg"), atomically: true, encoding: .utf8)
+        try writePNG(curved.picture, pixelSize: pngSize, to: outputURL.appendingPathComponent("curved.png"))
+    } catch {
+        fail(error.localizedDescription)
+    }
+    print(
+        String(
+            format: "curved (%@, resistance %.2f): mse %.5f → %.5f, %d → %d bytes, %.1f s",
+            convertMode.rawValue, resistance, converted[0].mse, curved.mse,
+            tiling.picture.estimatedBytes, curved.picture.estimatedBytes,
+            Date().timeIntervalSince(began)))
+}

@@ -112,8 +112,21 @@ public func svg(_ picture: Picture, outputSize: CGSize, maxDepth: Int = .max) ->
     // hairline of the background shows between them. The width is in output pixels.
     let seam = Float(tileSeamWidth) * Float(picture.width) / Float(max(outputSize.width, 1))
     for tile in picture.tiles {
-        let points = tile.corners.map { "\(number($0.x)),\(number($0.y))" }.joined(separator: " ")
         let color = paint(tile.color, tile.gradient)
+        if let handles = tile.handles, let first = tile.corners.first {
+            // Curved edges: one cubic per edge.
+            func point(_ p: SIMD2<Float>) -> String { "\(number(p.x)) \(number(p.y))" }
+            var d = "M\(point(first)) "
+            for index in tile.corners.indices {
+                let next = tile.corners[(index + 1) % tile.corners.count]
+                d += "C\(point(handles[index * 2])) \(point(handles[index * 2 + 1])) \(point(next)) "
+            }
+            lines.append(
+                "<path d=\"\(d)Z\" fill=\"\(color)\" stroke=\"\(color)\" "
+                    + "stroke-width=\"\(number(seam))\" stroke-linejoin=\"round\"/>")
+            continue
+        }
+        let points = tile.corners.map { "\(number($0.x)),\(number($0.y))" }.joined(separator: " ")
         lines.append(
             "<polygon points=\"\(points)\" fill=\"\(color)\" stroke=\"\(color)\" "
                 + "stroke-width=\"\(number(seam))\" stroke-linejoin=\"round\"/>")

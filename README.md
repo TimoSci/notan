@@ -18,6 +18,10 @@ dark.
   that share edges and never overlap. Tiles, too, can be filled flat or with gradients. Each stage cuts tiles in two with a straight line
   and then moves the corners to fit. *Strict tree* cuts every tile at every stage, so
   the tile count doubles; *Worst first* cuts only the tiles that gain most.
+- **Bends tiles into curved tiles.** *Convert* turns the straight edges between tiles
+  into curves that follow the photo. Each edge is still shared by the two tiles beside
+  it, so there are still no gaps and no overlaps. The corners either stay put or move
+  too, and *Resistance* sets how far anything may stray from the straight-edged tiles.
 - **Keeps every level.** Each stage is one level on a slider, from the background colour
   alone up to the full set of shapes. Each level shows its shape count and an estimate of
   its size in bytes next to the original file's.
@@ -60,7 +64,8 @@ open ../.build/app/Build/Products/Release/Notan.app
 ## Using the app
 
 1. **Open a photo** with *Open…*, or drop one on the window.
-2. **Choose settings** if you like: *Kind* (*Curves* or *Tiles*) and, for tiles, *Cuts*
+2. **Choose settings** if you like: the tab at the top (*Curves*, *Tiles* or
+   *Curved tiles*) and, for tiles, *Cuts*
    (*Strict tree* or *Worst first*); the number of shapes, the working size, the steps
    per stage, the level mode (*Re-fit* or *Prefix*), and the options *Min width*,
    *Limit folds* (for curves) and *Gradients*. With *Limit folds* on,
@@ -82,7 +87,11 @@ open ../.build/app/Build/Products/Release/Notan.app
    again. *Refine selection* then fits finer shapes inside each selected area. The
    *Refined areas* panel on the right lists them by level, and the lock next to each one
    switches its lock on or off.
-7. **Export SVG…** writes the level shown.
+7. **Convert tiles to curved tiles, if you like.** With *Tiles* chosen, pick *Bend*
+   (*Edges only* keeps every corner where it is; *Edges and corners* moves them too) and
+   a *Resistance*, then press *Convert*. The level on screen is converted and shown under
+   *Curved tiles*, where level 0 is the tiles as they were and level 1 the curved ones.
+8. **Export SVG…** writes the level shown.
 
 *Help > Notan User Guide* (⌘?) opens a guide that explains every control in detail.
 
@@ -102,6 +111,8 @@ It writes one SVG and one PNG per level to the output folder. Options:
 | --- | --- | --- |
 | `--kind` | what the picture is built from | `curves`, `tiles` |
 | `--order` | for tiles, which are cut at each stage | `tree`, `worst` |
+| `--convert` | for tiles, also convert the last level to curved tiles (`curved.svg`, `curved.png`) | `edges`, `corners` |
+| `--resistance` | how strongly a conversion holds edges and corners in place | number from 0 to 1 |
 | `--mode` | how levels are built | `refit`, `prefix` |
 | `--shapes` | total number of shapes | whole number |
 | `--size` | long side of the working copy, in pixels | whole number |

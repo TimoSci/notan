@@ -86,6 +86,49 @@
             await pause(0.5)
             snapshot("2-opened")
 
+            // With NOTAN_SMOKE_CONVERT set, tiles are fitted and converted to curved tiles.
+            if environment["NOTAN_SMOKE_CONVERT"] != nil {
+                model.settings.kind = .tiles
+                model.settings.totalShapes = 64
+                model.start()
+                await wait("tiles: done") { model.status == .done }
+                snapshot("c1-tiles")
+                note("canConvert=\(model.canConvert)")
+                model.convertMode = .corners
+                model.resistance = 0.1
+                model.convert()
+                await wait("convert: under way") { model.isConverting && model.livePicture != nil }
+                snapshot("c2-converting")
+                await wait("convert: done") { model.status == .done }
+                snapshot("c3-curved")
+                note(
+                    "curved: kind=\(model.settings.kind.rawValue) levels=\(model.levels.map(\.mse)) "
+                        + "canConvert=\(model.canConvert) error=\(model.errorMessage ?? "nil")")
+                if let picture = model.shownPicture {
+                    model.select(at: SIMD2(Float(picture.width) * 0.5, Float(picture.height) * 0.6))
+                }
+                await pause(0.2)
+                snapshot("c4-curved-tile-selected")
+                note("selected: \(model.selectionLabel), canRefine=\(model.canRefine)")
+                model.select(at: nil)
+                model.userMovedSlider(to: 0)
+                await pause(0.2)
+                snapshot("c5-level-0-straight")
+                model.userMovedSlider(to: 1)
+                do {
+                    try model.exportSVG(to: folder.appendingPathComponent("curved.svg"))
+                    note("exported level \(model.shownStop)")
+                } catch {
+                    note("export failed: \(error.localizedDescription)")
+                }
+                model.settings.kind = .tiles
+                await pause(0.2)
+                snapshot("c6-back-to-tiles")
+                note("finished")
+                NSApp.terminate(nil)
+                return
+            }
+
             // With NOTAN_SMOKE_TILES set, the tile mode is driven instead of the curves.
             if environment["NOTAN_SMOKE_TILES"] != nil {
                 model.settings.kind = .tiles

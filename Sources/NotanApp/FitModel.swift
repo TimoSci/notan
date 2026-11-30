@@ -4,7 +4,8 @@ import NotanCore
 import Observation
 
 /// One way of fitting a photo, with a result of its own: curves or tiles, for tiles the
-/// order of the cuts, and how the levels relate.
+/// order of the cuts, and how the levels relate. Curved tiles, converted from a tiling,
+/// have a result for each kind of tiling they can be converted from.
 public struct Variant: Hashable, Sendable {
     public var kind: ShapeKind
     /// Which tiles are cut at each stage; nil for curves, which are not cut.
@@ -13,7 +14,7 @@ public struct Variant: Hashable, Sendable {
 
     public init(kind: ShapeKind, order: TileOrder?, mode: LevelMode) {
         self.kind = kind
-        self.order = kind == .tiles ? order : nil
+        self.order = kind == .curves ? nil : order
         self.mode = mode
     }
 
@@ -32,6 +33,13 @@ public typealias FitRunner = (
 ) -> [Level]
 
 public typealias PhotoLoader = (URL, Int) throws -> LoadedPhoto
+
+/// Runs one conversion to curved tiles to completion on the calling thread: target, the
+/// picture of tiles, settings, progress, isCancelled.
+public typealias ConvertRunner = (
+    TargetImage, NotanCore.Picture, ConvertSettings, @escaping (FitProgress) -> Void,
+    @escaping () -> Bool
+) -> [Level]
 
 /// Runs one refinement to completion on the calling thread: photo, picture as shown, the
 /// region to refine, settings, progress, isCancelled.
@@ -78,6 +86,14 @@ public enum ExportError: Error, LocalizedError {
     case nothingToExport
 
     public var errorDescription: String? { "There is no fitted level to export yet." }
+}
+
+public enum ConvertError: Error, LocalizedError {
+    case photoChanged
+
+    public var errorDescription: String? {
+        "The photo no longer matches the tiles. Fit the tiles again, then convert."
+    }
 }
 
 /// Everything the window shows: the loaded photo, the fitted levels of each mode, and the
@@ -143,6 +159,12 @@ public final class FitModel {
     public static let refinementsAtOnce = 4
     /// True while a refinement inside a shape is running (as opposed to a whole-picture fit).
     public private(set) var isRefining = false
+    /// True while tiles are being converted to curved tiles.
+    public private(set) var isConverting = false
+    /// What moves when tiles are converted to curved tiles.
+    public var convertMode = ConvertMode.edges
+    /// How strongly a conversion holds edges and corners where the tiles had them, 0…1.
+    public var resistance: Float = ConvertSettings().resistance
     public private(set) var photoURL: URL?
     public private(set) var photo: LoadedPhoto?
     /// Finished levels per mode, for the loaded photo. Level 0 is the background alone.
@@ -222,6 +244,7 @@ public final class FitModel {
     private let runFit: FitRunner
     private let loadPhotoFile: PhotoLoader
     private let runRefine: RefineRunner
+    private let runConvert: ConvertRunner
 
     public init(
         runFit: @escaping FitRunner = { target, settings, progress, isCancelled in
@@ -235,11 +258,16 @@ public final class FitModel {
         runRefine: @escaping RefineRunner = { url, picture, node, settings, progress, isCancelled in
             try Refiner(photoURL: url, picture: picture, node: node, settings: settings)
                 .run(progress: progress, isCancelled: isCancelled)
+        },
+        runConvert: @escaping ConvertRunner = { target, picture, settings, progress, isCancelled in
+            CurveConverter(target: target, picture: picture, settings: settings)
+                .run(progress: progress, isCancelled: isCancelled)
         }
     ) {
         self.runFit = runFit
         self.loadPhotoFile = loadPhoto
         self.runRefine = runRefine
+        self.runConvert = runConvert
     }
 
     // MARK: What is shown
@@ -247,8 +275,11 @@ public final class FitModel {
     /// Which of the photo's results is being viewed, and would be fitted by Start.
     public var variant: Variant { Variant(settings) }
 
-    /// Whether the picture is built from tiles, not curves.
-    public var isTiling: Bool { settings.kind == .tiles }
+    /// Whether the picture is built from tiles, straight-edged or curved, not curves.
+    public var isTiling: Bool { settings.kind != .curves }
+
+    /// Whether the picture is one of curved tiles, converted from a tiling.
+    public var isCurved: Bool { settings.kind == .curved }
 
     /// The levels of the variant being viewed.
     public var levels: [Level] { results[variant] ?? [] }
@@ -839,7 +870,8 @@ public final class FitModel {
 
     /// Fits the loaded photo in the mode currently selected, replacing that mode's result.
     public func start() {
-        guard let url = photoURL else { return }
+        // Curved tiles are not fitted from the photo: they are converted from tiles.
+        guard let url = photoURL, !isCurved else { return }
         settings.stepsPerStage = min(max(settings.stepsPerStage, FitModel.stepsRange.lowerBound), FitModel.stepsRange.upperBound)
         let loaded: LoadedPhoto
         do {
@@ -896,7 +928,89 @@ public final class FitModel {
     }
 
     public var canRefine: Bool {
-        !selected.isEmpty && !isFitting && shownLevel != nil && photoURL != nil
+        !selected.isEmpty && !isFitting && shownLevel != nil && photoURL != nil && !isCurved
+    }
+
+    /// The resistance slider's reading.
+    public static func resistanceLabel(_ resistance: Float) -> String {
+        resistance <= 0 ? "None" : "\(Int((resistance * 100).rounded()))%"
+    }
+
+    /// The straight-edged tiles Convert would work on: with Tiles chosen, those of the
+    /// level shown; with Curved tiles chosen, the ones the result there was made from.
+    private var convertSource: Picture? {
+        let picture: Picture?
+        switch settings.kind {
+        case .curves: picture = nil
+        case .tiles: picture = shownLevel?.picture
+        case .curved: picture = levels.first?.picture
+        }
+        guard let picture, !picture.tiles.isEmpty else { return nil }
+        return picture
+    }
+
+    public var canConvert: Bool { !isFitting && photoURL != nil && convertSource != nil }
+
+    /// Makes curved tiles: the edges between tiles bend to follow the photo, and with
+    /// `convertMode` set to corners the corners move too. With Tiles chosen it converts
+    /// the level shown; with Curved tiles chosen it converts again the tiles the result
+    /// there was made from. The result is the Curved tiles picture for the current cuts
+    /// and level mode, replacing any earlier one, and the view switches to it. Its
+    /// level 0 is the tiling as it was, level 1 the curved tiles.
+    public func convert() {
+        guard canConvert, let url = photoURL, let picture = convertSource else { return }
+        settings.stepsPerStage = min(
+            max(settings.stepsPerStage, FitModel.stepsRange.lowerBound), FitModel.stepsRange.upperBound)
+        let target: TargetImage
+        do {
+            // The photo at the size the tiles were fitted at, whatever Size says now.
+            target = try loadPhotoFile(url, max(picture.width, picture.height)).target
+            guard target.width == picture.width, target.height == picture.height else {
+                throw ConvertError.photoChanged
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        abandonRun()
+        depthLimit = nil
+        settings.kind = .curved  // which also drops the selection
+        let mode = variant
+        let convertSettings = ConvertSettings(
+            mode: convertMode, resistance: resistance, steps: settings.stepsPerStage,
+            minWidth: settings.minWidth)
+        results[mode] = []
+        refinements[mode] = []
+        tileRefinements[mode] = []
+        stop = 0
+        followsLatest = true
+        fittingMode = mode
+        isConverting = true
+        status = .fitting(stage: 0, stageCount: convertSettings.steps)
+
+        generation += 1
+        let run = generation
+        let flag = CancelFlag()
+        cancelFlag = flag
+        let runConvert = self.runConvert
+
+        let (stream, continuation) = AsyncStream.makeStream(of: FitProgress.self)
+        FitModel.fitQueue.async {
+            _ = runConvert(target, picture, convertSettings, { continuation.yield($0) }, { flag.isCancelled })
+            continuation.finish()
+        }
+        Task { [weak self] in
+            for await progress in stream {
+                guard let self, self.generation == run else { continue }
+                self.receive(progress, mode: mode)
+            }
+            guard let self, self.generation == run else { return }
+            self.livePicture = nil
+            self.fittingMode = nil
+            self.cancelFlag = nil
+            self.isConverting = false
+            self.status = flag.isCancelled ? .cancelled : .done
+        }
     }
 
     /// Fits finer shapes inside each selected region of the level shown, using the current
@@ -1047,13 +1161,18 @@ public final class FitModel {
         livePicture = nil
         fittingMode = nil
         isRefining = false
+        isConverting = false
     }
 
     private func receive(_ progress: FitProgress, mode: Variant) {
         // A fit told to stop may still report what it had in hand; it no longer counts.
         guard cancelFlag?.isCancelled == false else { return }
         livePicture = progress.picture
-        status = .fitting(stage: progress.stage, stageCount: progress.stageCount)
+        // A conversion is one stage; its progress is counted in steps.
+        status =
+            isConverting
+            ? .fitting(stage: progress.step, stageCount: progress.stepCount)
+            : .fitting(stage: progress.stage, stageCount: progress.stageCount)
         if let level = progress.finishedLevel {
             results[mode, default: []].append(level)
             if followsLatest && variant == mode {

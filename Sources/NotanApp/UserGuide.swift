@@ -67,7 +67,7 @@ public enum UserGuide {
                     "A fit runs in stages. Each stage adds shapes, or cuts tiles, and then adjusts them to match the photo. Each stage ends as one level."
                 ),
                 .terms([
-                    ("**Start**", "Fits the photo with the current settings. A result of an earlier fit with the same **Kind**, **Cuts** and **Levels** is replaced."),
+                    ("**Start**", "Fits the photo with the current settings. A result of an earlier fit with the same tab, **Cuts** and **Levels** is replaced."),
                     ("**Restart**", "What **Start** reads while a fit is running. It drops that fit and begins again with the settings as they are now."),
                     ("**Cancel**", "Stops the fit. It appears next to the progress bar at the bottom. The levels finished so far are kept."),
                 ]),
@@ -96,13 +96,13 @@ public enum UserGuide {
                 ]),
                 .heading("Results are kept side by side"),
                 .text(
-                    "Each combination of **Kind**, **Cuts** and **Levels** keeps its own result. Switching one of them shows the result fitted with that combination, or the photo if there is none yet, so you can fit several and compare them. The other settings apply to the next fit only."
+                    "Each combination of tab, **Cuts** and **Levels** keeps its own result. Switching one of them shows the result made with that combination, or the photo if there is none yet, so you can fit several and compare them. The other settings apply to the next fit only."
                 ),
             ]),
         Section(
             title: "Curves and tiles",
             blocks: [
-                .text("**Kind** chooses what the picture is built from."),
+                .text("The three tabs at the top of the window choose what the picture is built from. Each tab shows its own result and, below it, only the controls that apply to it."),
                 .terms([
                     (
                         "**Curves**",
@@ -111,6 +111,10 @@ public enum UserGuide {
                     (
                         "**Tiles**",
                         "Straight-edged pieces that share their edges, so every point of the picture belongs to exactly one tile. The picture starts as one tile and is cut with straight lines again and again. Then the corners are moved to fit the photo."
+                    ),
+                    (
+                        "**Curved tiles**",
+                        "Tiles whose edges are curves. They still share their edges, with no overlaps and no gaps. They are not fitted from the photo, so this tab has no **Start**: they are made from tiles with **Convert**, described below. Until then the tab says so and offers a button back to **Tiles**."
                     ),
                 ]),
                 .heading("Cuts, for tiles"),
@@ -125,6 +129,33 @@ public enum UserGuide {
                         "Only the tiles that a cut improves most are cut. Detailed parts of the picture get many small tiles and plain parts keep a few large ones. This usually gives a better picture for the same number of tiles."
                     ),
                 ]),
+            ]),
+        Section(
+            title: "Converting tiles to curved tiles",
+            blocks: [
+                .text(
+                    "In the **Tiles** tab, with a fitted level on screen, **Convert** makes curved tiles from that level. Each straight edge between two tiles becomes a curve and is bent to follow the photo. An edge is still one line shared by the two tiles beside it, so the tiles fit together as before. The edges along the border of the picture stay straight."
+                ),
+                .text("**Bend** chooses what may move."),
+                .terms([
+                    (
+                        "**Edges only**",
+                        "Every corner stays exactly where it is. Only the edges between corners bend."
+                    ),
+                    (
+                        "**Edges and corners**",
+                        "The corners move as well, so tiles can shift as well as change shape. Corners on the border of the picture move along it. This usually comes closer to the photo."
+                    ),
+                ]),
+                .text(
+                    "**Resistance** sets how strongly edges and corners are held where the tiles have them. At **None** they go wherever fits the photo best. The higher it is, the less they move, and the closer the result stays to the straight-edged tiles."
+                ),
+                .text(
+                    "A conversion runs for the number of **Steps** set, and uses **Min width** as a tile fit does. The fills are kept; at the end each flat-coloured tile takes the mean colour of the photo inside its new outline. The result is never further from the photo than the tiles it was made from."
+                ),
+                .text(
+                    "The result is kept in the **Curved tiles** tab, one for each combination of **Cuts** and **Levels**, and the window switches to it. It has two levels: level 0 is the tiles as they were, level 1 the curved tiles, so the **Level** slider compares them. **Convert again** in that tab converts the same tiles once more with **Bend**, **Resistance** and **Steps** as they are now, and replaces the result; so does converting from the **Tiles** tab. Curved tiles can be selected and exported, but not refined: refine the tiles first, then convert."
+                ),
             ]),
         Section(
             title: "Levels",
@@ -234,7 +265,7 @@ public enum UserGuide {
                     "**Export SVG…** writes the level on screen as an SVG file, at the photo's size in pixels, with refined areas as they are shown. An SVG is a vector picture: it stays sharp at any size and opens in browsers and drawing programs."
                 ),
                 .text(
-                    "Tiles are written with a thin outline in their own colour, so that no hairline of another colour shows between neighbours."
+                    "Tiles are written with a thin outline in their own colour, so that no hairline of another colour shows between neighbours. Curved tiles are written as paths with one curve for each edge."
                 ),
                 .text(
                     "The size shown in the window is an estimate of how small the level could be stored in a compact form. The SVG file itself is larger, because SVG is written as text."

@@ -23,7 +23,18 @@ public func outline(of shape: Shape) -> CGPath {
 /// The closed outline of a tile, in the picture's own pixel coordinates.
 public func outline(of tile: Tile) -> CGPath {
     let path = CGMutablePath()
-    path.addLines(between: tile.corners.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) })
+    func point(_ p: SIMD2<Float>) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
+    guard let handles = tile.handles, let first = tile.corners.first else {
+        path.addLines(between: tile.corners.map(point))
+        path.closeSubpath()
+        return path
+    }
+    path.move(to: point(first))
+    for index in tile.corners.indices {
+        path.addCurve(
+            to: point(tile.corners[(index + 1) % tile.corners.count]),
+            control1: point(handles[index * 2]), control2: point(handles[index * 2 + 1]))
+    }
     path.closeSubpath()
     return path
 }
@@ -389,10 +400,10 @@ public func makeCGImage(
 /// which are grown by that much so that they join.
 public func groupOutline(_ tiles: [Tile]) -> [SIMD2<Float>]? {
     guard let first = tiles.first else { return nil }
-    if tiles.count == 1 { return first.corners }
+    if tiles.count == 1 { return first.flattened() }
     var joined: CGPath = CGMutablePath()
     for tile in tiles {
-        let grown = Tile(corners: grownPolygon(tile.corners, by: 0.01), color: tile.color, path: tile.path)
+        let grown = Tile(corners: grownPolygon(tile.flattened(), by: 0.01), color: tile.color, path: tile.path)
         joined = joined.union(outline(of: grown), using: .winding)
     }
     var rings: [[SIMD2<Float>]] = []
@@ -440,7 +451,7 @@ public func dim(_ picture: Picture, allBut tiles: [Tile], in context: CGContext,
     var kept: CGPath = CGMutablePath()
     for tile in tiles {
         // Grown by a hair, so that pieces sharing an edge overlap and join without a slit.
-        let grown = Tile(corners: grownPolygon(tile.corners, by: 0.02), color: tile.color, path: tile.path)
+        let grown = Tile(corners: grownPolygon(tile.flattened(), by: 0.02), color: tile.color, path: tile.path)
         if let scaled = outline(of: grown).copy(using: &transform) {
             kept = kept.union(scaled, using: .winding)
         }
